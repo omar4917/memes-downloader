@@ -1,15 +1,13 @@
 {
-  "name": "vlipsy-meme-downloader",
+  "name": "memes-downloader",
   "version": "1.0.0",
-  "description": "Bulk download meme clips from Vlipsy with IDM integration",
-  "main": "server.js",
+  "description": "Bulk download video memes from Vlipsy with IDM integration (Python backend)",
+  "main": "server.py",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "python server.py"
   },
-  "dependencies": {
-    "express": "^4.21.0",
-    "cors": "^2.8.5",
-    "axios": "^1.7.0"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omar4917/memes-downloader.git"
   }
 }
