@@ -16,6 +16,7 @@
     totalCount: 0,
     loading: false,
     config: { downloadFolder: '', idmPath: null, idmFound: false, useWatermark: false },
+    existingDownloads: new Set(),
   };
 
   // ── DOM refs ────────────────────────────────────────────────────────────
@@ -37,6 +38,7 @@
   const $idmPathInput = document.getElementById('idm-path-input');
   const $idmStatus = document.getElementById('idm-status');
   const $downloadFolderInput = document.getElementById('download-folder-input');
+  const $browseFolderBtn = document.getElementById('browse-folder-btn');
   const $watermarkToggle = document.getElementById('watermark-toggle');
   const $saveSettingsBtn = document.getElementById('save-settings-btn');
   const $toastContainer = document.getElementById('toast-container');
@@ -48,6 +50,10 @@
       .replace(/\s+/g, '_')
       .replace(/_+/g, '_')
       .substring(0, 120);
+  }
+
+  function getClipFilename(clip) {
+    return sanitizeFilename(`${clip.from || 'clip'}_${clip.title || clip.id}`) + '.mp4';
   }
 
   function formatDuration(sec) {
@@ -93,6 +99,16 @@
     }
   }
 
+  async function fetchExistingDownloads() {
+    try {
+      const res = await fetch('/api/downloads/existing');
+      const data = await res.json();
+      state.existingDownloads = new Set(data.files || []);
+    } catch (e) {
+      console.error('Existing downloads fetch error', e);
+    }
+  }
+
   async function fetchClips(append = false) {
     if (state.loading) return;
     state.loading = true;
@@ -109,6 +125,8 @@
     $loadingSpinner.style.display = 'flex';
 
     try {
+      await fetchExistingDownloads();
+
       const endpoint = state.mode === 'trending' ? '/api/trending' : '/api/search';
       const params = new URLSearchParams({ limit: state.limit, pos: state.pos });
       if (state.mode === 'search') params.set('q', state.query);
@@ -184,12 +202,15 @@
     const dur = formatDuration(clip.duration);
     const source = clip.from || '';
     const tags = (clip.tags || []).slice(0, 3);
+    const filename = getClipFilename(clip);
+    const isDownloaded = state.existingDownloads.has(filename);
 
     card.innerHTML = `
       <div class="card-thumbnail">
         <img src="${preview}" alt="${clip.title || 'Meme clip'}" loading="lazy" />
         ${videoUrl ? `<video src="${videoUrl}" muted loop playsinline preload="none"></video>` : ''}
         <span class="duration-badge">${dur}</span>
+        ${isDownloaded ? `<div class="in-folder-badge">✓ Saved</div>` : ''}
         <div class="select-check">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12"/>
@@ -276,7 +297,7 @@
       .filter(c => state.selected.has(c.id))
       .map(c => ({
         url: getVideoUrl(c),
-        filename: sanitizeFilename(`${c.from || 'clip'}_${c.title || c.id}`) + '.mp4',
+        filename: getClipFilename(c),
       }))
       .filter(c => c.url);
   }
@@ -302,9 +323,14 @@
 
       const queued = json.results.filter(r => r.status === 'queued').length;
       const failed = json.results.filter(r => r.status === 'error').length;
+      const skipped = json.results.filter(r => r.status === 'already_exists').length;
 
       if (queued) showToast(`✅ ${queued} clips queued in IDM! Folder: ${json.downloadFolder}`, 'success');
+      if (skipped) showToast(`ℹ️ ${skipped} duplicates skipped (already in folder).`, 'info');
       if (failed) showToast(`⚠️ ${failed} clips failed to queue.`, 'error');
+
+      await fetchExistingDownloads();
+      renderClips();
     } catch (err) {
       showToast('Failed to communicate with IDM.', 'error');
     }
@@ -326,9 +352,14 @@
 
       const downloaded = json.results.filter(r => r.status === 'downloaded').length;
       const failed = json.results.filter(r => r.status === 'error').length;
+      const skipped = json.results.filter(r => r.status === 'already_exists').length;
 
       if (downloaded) showToast(`✅ ${downloaded} clips saved to ${json.downloadFolder}`, 'success');
+      if (skipped) showToast(`ℹ️ ${skipped} duplicates skipped (already in folder).`, 'info');
       if (failed) showToast(`⚠️ ${failed} clips failed to download.`, 'error');
+
+      await fetchExistingDownloads();
+      renderClips();
     } catch (err) {
       showToast('Download failed.', 'error');
     }
@@ -355,6 +386,20 @@
     $settingsOverlay.classList.add('hidden');
   }
 
+  async function selectFolder() {
+    try {
+      const res = await fetch('/api/select-folder');
+      const data = await res.json();
+      if (data.folder) {
+        $downloadFolderInput.value = data.folder;
+        showToast('Selected folder: ' + data.folder, 'success');
+      }
+    } catch (e) {
+      console.error('Select folder error', e);
+      showToast('Failed to select folder.', 'error');
+    }
+  }
+
   async function saveSettings() {
     const body = {};
     if ($idmPathInput.value.trim()) body.idmPath = $idmPathInput.value.trim();
@@ -368,6 +413,8 @@
         body: JSON.stringify(body),
       });
       await fetchConfig();
+      await fetchExistingDownloads();
+      renderClips();
       showToast('Settings saved!', 'success');
       closeSettings();
     } catch (e) {
@@ -433,6 +480,7 @@
   $closeSettingsBtn.addEventListener('click', closeSettings);
   $settingsOverlay.addEventListener('click', (e) => { if (e.target === $settingsOverlay) closeSettings(); });
   $saveSettingsBtn.addEventListener('click', saveSettings);
+  $browseFolderBtn.addEventListener('click', selectFolder);
 
   // ── Init ────────────────────────────────────────────────────────────────
   async function init() {

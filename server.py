@@ -122,6 +122,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.handle_trending()
         if path == '/api/search':
             return self.handle_search()
+        if path == '/api/select-folder':
+            return self.handle_select_folder()
+        if path == '/api/downloads/existing':
+            return self.handle_existing_downloads()
 
         # Static files
         self.serve_static(path)
@@ -167,6 +171,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Length', len(data))
             self.end_headers()
             self.wfile.write(data)
+        except Exception as e:
+            self.send_json({'error': str(e)}, 500)
+
+    def handle_select_folder(self):
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.wm_attributes('-topmost', 1)
+
+            initial_dir = get_download_folder()
+            selected_dir = filedialog.askdirectory(
+                initialdir=initial_dir,
+                title="Select Downloads Folder"
+            )
+            root.destroy()
+
+            if selected_dir:
+                selected_dir = os.path.normpath(selected_dir)
+                self.send_json({'folder': selected_dir})
+            else:
+                self.send_json({'folder': None})
+        except Exception as e:
+            self.send_json({'error': str(e)}, 500)
+
+    def handle_existing_downloads(self):
+        try:
+            folder = get_download_folder()
+            if not os.path.isdir(folder):
+                return self.send_json({'files': []})
+            files = [f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f))]
+            self.send_json({'files': files})
         except Exception as e:
             self.send_json({'error': str(e)}, 500)
 
@@ -219,16 +257,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         results = []
 
         for clip in clips:
+            filename = clip['filename']
+            file_path = os.path.join(download_folder, filename)
+            if os.path.exists(file_path):
+                results.append({'filename': filename, 'status': 'already_exists'})
+                continue
+
             try:
                 subprocess.run(
                     [idm_exe, '/d', clip['url'], '/p', download_folder,
-                     '/f', clip['filename'], '/a', '/n'],
+                     '/f', filename, '/a', '/n'],
                     timeout=10, check=False,
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
                 )
-                results.append({'filename': clip['filename'], 'status': 'queued'})
+                results.append({'filename': filename, 'status': 'queued'})
             except Exception as e:
-                results.append({'filename': clip['filename'], 'status': 'error', 'message': str(e)})
+                results.append({'filename': filename, 'status': 'error', 'message': str(e)})
 
         # Start the IDM queue
         try:
@@ -248,8 +292,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         results = []
 
         for clip in clips:
+            filename = clip['filename']
+            file_path = os.path.join(download_folder, filename)
+            if os.path.exists(file_path):
+                results.append({'filename': filename, 'status': 'already_exists'})
+                continue
+
             try:
-                file_path = os.path.join(download_folder, clip['filename'])
                 req = urllib.request.Request(clip['url'], headers={
                     'User-Agent': 'MemeGrab/1.0'
                 })
@@ -260,9 +309,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             if not chunk:
                                 break
                             f.write(chunk)
-                results.append({'filename': clip['filename'], 'status': 'downloaded'})
+                results.append({'filename': filename, 'status': 'downloaded'})
             except Exception as e:
-                results.append({'filename': clip['filename'], 'status': 'error', 'message': str(e)})
+                results.append({'filename': filename, 'status': 'error', 'message': str(e)})
 
         self.send_json({'results': results, 'downloadFolder': download_folder})
 
